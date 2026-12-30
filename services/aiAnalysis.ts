@@ -1,3 +1,4 @@
+import { canonicalAssetSymbol as underlyingSymbol } from "./marketWeather.ts";
 import type { AIExplanation, HotspotAnalysis, MarketAsset, RegretAnalysis } from "@/types/market";
 
 const simulateLatency = (ms = 680) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -39,14 +40,6 @@ const genericLenses: AssetLens[] = [
 function stableIndex(value: string, size: number) {
   const hash = [...value].reduce((total, character, index) => total + character.charCodeAt(0) * (index + 7), 0);
   return Math.abs(hash) % size;
-}
-
-function underlyingSymbol(asset: MarketAsset) {
-  return (asset.underlying || asset.symbol)
-    .replace(/^r(?=[A-Z0-9])/i, "")
-    .replace(/x$/i, "")
-    .replace(/[^a-z0-9.]/gi, "")
-    .toUpperCase();
 }
 
 function productLabel(asset: MarketAsset) {
@@ -119,7 +112,6 @@ export function buildAssetCalmPrompt(asset: MarketAsset, language: "zh" | "en" =
 }
 
 export async function generateAssetExplanation(asset: MarketAsset, language: "zh" | "en" = "zh"): Promise<AIExplanation> {
-  await simulateLatency();
   const symbol = underlyingSymbol(asset);
   if (language === "en") {
     const direction = asset.change24h > 0 ? "higher" : asset.change24h < 0 ? "lower" : "flat";
@@ -145,7 +137,7 @@ export async function generateAssetExplanation(asset: MarketAsset, language: "zh
         "Whether major venues show consistent price, depth and spread behavior.",
         `Whether ${venue} diverges from other venues or the underlying market's trading hours.`,
       ],
-      plainSummary: `${symbol}'s move shows expectations are changing, not that a trade is required. Confirm volume, cross-venue pricing and product-specific risk before acting.`,
+      plainSummary: `${symbol}'s move on ${venue} alone cannot establish a cause. Check volume, other venues and product risks.`,
     };
   }
   const lens = lensFor(asset, symbol);
@@ -169,7 +161,7 @@ export async function generateAssetExplanation(asset: MarketAsset, language: "zh
       rotatedWatch[1] ?? "成交量与价格方向能否继续相互确认。",
       `${venue} 与其他主要平台的报价、深度和交易时段差异是否扩大。`,
     ],
-    plainSummary: `${symbol} 这次${movement.direction}说明交易者正在围绕“${lens.focus}”调整预期。${asset.aiTag}是当前状态，不是买卖结论；先验证${rotatedWatch[0]}，再决定是否需要行动。`,
+    plainSummary: `${symbol} 这次${movement.direction}可能与${lens.focus}有关，单凭报价无法确认原因。`,
   };
 }
 
@@ -177,7 +169,7 @@ const explanationCache = new Map<string, Promise<AIExplanation>>();
 
 export function generateCachedAssetExplanation(asset: MarketAsset, language: "zh" | "en" = "zh") {
   const halfHourBucket = Math.floor(Date.now() / 1_800_000);
-  const key = `${asset.id}|${asset.venue ?? "all"}|${language}|${halfHourBucket}`;
+  const key = `${asset.id}|${asset.venue ?? "all"}|${language}|${asset.change24h.toFixed(2)}|${asset.volumeChange.toFixed(2)}|${halfHourBucket}`;
   const cached = explanationCache.get(key);
   if (cached) return cached;
   if (explanationCache.size > 240) explanationCache.clear();

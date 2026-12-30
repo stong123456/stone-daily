@@ -88,6 +88,12 @@ export function MarketExplorer() {
   const [streamSymbols, setStreamSymbols] = useState(defaultStreamSymbols);
   const deferredQuery = useDeferredValue(query);
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    setQuery(params.get("q")?.slice(0, 60) ?? "");
+    if (params.get("kind") === "stocks") setTab("stocks");
+  }, []);
+
   const applyFeed = useCallback((kind: "crypto" | "stocks", result: MarketFeedResult) => {
     const status: FeedStatus = { source: result.source, mode: result.mode, providers: result.providers, spreads: result.spreads, streaming: result.streaming, cacheLayer: result.cacheLayer, updatedAt: result.updatedAt };
     if (kind === "crypto") {
@@ -225,19 +231,24 @@ export function MarketExplorer() {
   }, [baseAssets, deferredQuery, sector, sort, venue]);
 
   const visibleAssets = filteredAssets.slice(0, visibleCount);
-  const weatherSnapshot = useMemo(() => buildMarketWeather({
-    cryptoAssets: cryptoFeed ?? expandedCryptoData,
-    stockAssets: stockFeed ?? expandedStockData,
-    cryptoProviders: cryptoStatus?.providers,
-    stockProviders: stockStatus?.providers,
-    cryptoMode: cryptoStatus?.mode ?? "loading",
-    stockMode: stockStatus?.mode ?? "loading",
-    updatedAt: [cryptoStatus?.updatedAt, stockStatus?.updatedAt].filter(Boolean).sort().at(-1),
-  }), [cryptoFeed, cryptoStatus, stockFeed, stockStatus]);
+  const weatherSnapshot = useMemo(() => {
+    if (cryptoStatus?.mode !== "live" || stockStatus?.mode !== "live") return null;
+    const liveRows = (rows: MarketAsset[] | null) => rows?.filter(row => !row.feedMode || row.feedMode === "live") ?? [];
+    const cryptoAssets = liveRows(cryptoFeed);
+    const stockAssets = liveRows(stockFeed);
+    if (!cryptoAssets.length || !stockAssets.length) return null;
+    return buildMarketWeather({
+      cryptoAssets, stockAssets,
+      cryptoProviders: cryptoStatus.providers,
+      stockProviders: stockStatus.providers,
+      cryptoMode: cryptoStatus.mode,
+      stockMode: stockStatus.mode,
+      updatedAt: [cryptoStatus.updatedAt, stockStatus.updatedAt].filter(Boolean).sort()[0],
+    });
+  }, [cryptoFeed, cryptoStatus, stockFeed, stockStatus]);
 
   const switchTab = (nextTab: Tab) => {
     setTab(nextTab);
-    setQuery("");
     setSector("全部");
     setVenue("全部交易所");
     setRemoteSearch(null);
@@ -265,7 +276,7 @@ export function MarketExplorer() {
     router.push(`/regret?text=${encodeURIComponent(text)}`);
   };
 
-  const displayWeather = localizeMarketWeather(weatherSnapshot, language);
+  const displayWeather = weatherSnapshot && localizeMarketWeather(weatherSnapshot, language);
 
   return (
     <>
@@ -274,12 +285,12 @@ export function MarketExplorer() {
         <div className="market-coverage"><Broadcast size={22} weight="duotone" /><div><strong>{cryptoFeed && stockFeed ? (en ? `${cryptoFeed.length} crypto + ${stockFeed.length} tokenized-stock quotes` : `${cryptoFeed.length} 个币圈 + ${stockFeed.length} 个币股行情`) : (en ? "Connecting to crypto and tokenized-stock feeds" : "正在连接币圈与币股行情")}</strong><span>{en ? "10 crypto spot sources · 5 tokenized-stock product sources · isolated provider failures" : "10 个币圈现货源 · 5 个币股产品源 · 单源故障隔离"}</span></div></div>
       </header>
 
-      <section className="temperature-grid">
+      {displayWeather && <section className="temperature-grid">
         <MarketTemperatureCard detail={en ? `Breadth ${displayWeather.stockBreadth}%; deduplicated by underlying.` : `上涨广度 ${displayWeather.stockBreadth}%，按基础标的去重计算。`} label={en ? "Tokenized stocks" : "币股温度"} value={displayWeather.stockTemperature} />
         <MarketTemperatureCard detail={en ? `Breadth ${displayWeather.cryptoBreadth}%; deduplicated by symbol.` : `上涨广度 ${displayWeather.cryptoBreadth}%，按币种代码去重计算。`} label={en ? "Crypto" : "币圈温度"} value={displayWeather.cryptoTemperature} />
         <MarketTemperatureCard detail={en ? `${displayWeather.highVolatilityShare}% of representative assets moved more than 5%.` : `${displayWeather.highVolatilityShare}% 的代表资产振幅超过 5%。`} kind="fomo" label={en ? "FOMO index" : "FOMO 指数"} value={displayWeather.fomoIndex} />
         <article className="risk-note-card"><ShieldWarning size={23} weight="duotone" /><div><span>{en ? "Live risk note" : "实时风险提示"}</span><p>{displayWeather.riskNote}</p></div></article>
-      </section>
+      </section>}
 
       <section className="market-workspace">
         <div className="market-toolbar">

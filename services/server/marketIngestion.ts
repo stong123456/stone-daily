@@ -12,6 +12,7 @@ import {
   type ProviderSummary,
 } from "@/services/server/exchangeMarketAdapters";
 import { readCachedJson, SNAPSHOT_KEYS, writeCachedJson, type CachedValue } from "@/services/server/marketSnapshotStore";
+import { selectStockSnapshot } from "@/services/dailyMarket";
 import { canonicalAssetId } from "@/services/marketWeather";
 import type { MarketAsset, StreamQuoteSnapshot } from "@/types/market";
 
@@ -160,10 +161,8 @@ async function collectStocks(query: string): Promise<MarketSnapshotEnvelope> {
     return [];
   });
 
-  const assets = uniqueAssets(combined)
-    .filter((asset) => matchesQuery(asset, query))
-    .sort((a, b) => (a.underlying ?? a.symbol).localeCompare(b.underlying ?? b.symbol) || (a.venue ?? "").localeCompare(b.venue ?? ""))
-    .slice(0, query ? 750 : 1800);
+  const matches = uniqueAssets(combined).filter((asset) => matchesQuery(asset, query));
+  const assets = selectStockSnapshot(matches, query ? 750 : 1800, query);
   const updatedAt = new Date().toISOString();
 
   if (assets.length) {

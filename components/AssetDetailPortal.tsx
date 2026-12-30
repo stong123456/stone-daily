@@ -44,11 +44,13 @@ export function AssetDetailPortal({ symbol }: { symbol: string }) {
     const controller = new AbortController();
     setLoading(true);
     void Promise.allSettled([
-      Promise.all([fetchMarketFeed("crypto", normalized), fetchMarketFeed("stocks", normalized)]).then(([crypto, stocks]) => {
+      Promise.all([fetchMarketFeed("crypto", normalized).catch(() => null), fetchMarketFeed("stocks", normalized).catch(() => null)]).then(([crypto, stocks]) => {
         if (controller.signal.aborted) return;
-        const matches = [...crypto.assets, ...stocks.assets].filter((asset) => exactAsset(asset, normalized));
+        const matches = [crypto, stocks].flatMap(feed => feed && feed.mode !== "fallback" ? feed.assets : [])
+          .filter((asset) => exactAsset(asset, normalized));
+        const requested = new URLSearchParams(window.location.search).get("instrument");
         setVenues(matches);
-        setSelectedId((current) => current || matches[0]?.id || "");
+        setSelectedId(matches.find(row => row.id === requested)?.id ?? matches[0]?.id ?? "");
       }),
       fetch(`/api/market-intelligence?symbol=${encodeURIComponent(normalized)}`, { cache: "no-store", signal: controller.signal }).then((response) => response.ok ? response.json() as Promise<MarketIntelligence> : null).then((value) => { if (!controller.signal.aborted) setIntelligence(value); }),
       fetch("/api/editorial?detail=asset", { cache: "no-store", signal: controller.signal }).then((response) => response.ok ? response.json() as Promise<EditorialFeedSnapshot> : null).then((value) => { if (!controller.signal.aborted) setEditorial(value); }),

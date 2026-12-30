@@ -5,13 +5,13 @@ import { useEffect, useMemo, useState } from "react";
 import { useAppState } from "@/components/AppStateProvider";
 import { MarketTickerTape } from "@/components/MarketTickerTape";
 import { NewsTickerTape } from "@/components/NewsTickerTape";
-import { cryptoData } from "@/data/market";
+import { quotedAssets } from "@/services/homeMarket";
 import { fetchMarketFeed } from "@/services/marketProviders";
 import type { EditorialFeedItem, EditorialFeedSnapshot, MarketAsset } from "@/types/market";
 
 export function GlobalTickerHeader() {
   const { language } = useAppState();
-  const [assets, setAssets] = useState<MarketAsset[]>(cryptoData);
+  const [assets, setAssets] = useState<MarketAsset[] | null>(null);
   const [editorial, setEditorial] = useState<EditorialFeedSnapshot | null>(null);
   const [paused, setPaused] = useState(false);
 
@@ -20,8 +20,8 @@ export function GlobalTickerHeader() {
     const load = () => {
       void Promise.allSettled([
         fetchMarketFeed("crypto").then((result) => {
-          if (active && result.assets.length) setAssets(result.assets);
-        }),
+          if (active) setAssets(quotedAssets(result).filter(row => row.feedMode === "live"));
+        }).catch(() => { if (active) setAssets([]); }),
         fetch("/api/editorial", { cache: "no-store" })
           .then((response) => {
             if (!response.ok) throw new Error("editorial feed unavailable");
@@ -34,7 +34,7 @@ export function GlobalTickerHeader() {
     };
 
     load();
-    const timer = window.setInterval(load, 120_000);
+    const timer = window.setInterval(load, 60_000);
     return () => {
       active = false;
       window.clearInterval(timer);

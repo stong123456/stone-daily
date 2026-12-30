@@ -7,11 +7,8 @@ import {
   CalendarDots,
   ChartLineUp,
   CheckCircle,
-  CloudSun,
-  Crown,
   Broadcast,
   FirstAid,
-  Gauge,
   Leaf,
   ListChecks,
   Newspaper,
@@ -19,79 +16,65 @@ import {
   Scales,
   ShieldCheck,
   Sparkle,
-  Star,
-  TrendDown,
-  TrendUp,
-  UserCircle,
-  Wallet,
 } from "@phosphor-icons/react";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { AIExplanationModal } from "@/components/AIExplanationModal";
 import { useAppState } from "@/components/AppStateProvider";
 import { AssetLogo } from "@/components/AssetLogo";
 import { FeatureCard } from "@/components/FeatureCard";
 import { MarketTemperatureCard } from "@/components/MarketTemperatureCard";
 import { ShareCardButton } from "@/components/ShareCardButton";
-import { allAssets, cryptoData, stockData } from "@/data/market";
 import { expandedCryptoData, expandedStockData } from "@/data/expandedMarket";
 import { useAIUsage } from "@/hooks/useAIUsage";
 import { buildAssetCalmPrompt, generateCachedAssetExplanation } from "@/services/aiAnalysis";
-import { buildDailyRankings, buildFocusShortlist, featuredCryptoSymbols, featuredStockSymbols, selectFeaturedAssets } from "@/services/dailyMarket";
-import { formatPercent, formatPrice } from "@/services/format";
-import { fetchMarketFeed } from "@/services/marketProviders";
+import { buildFocusShortlist, featuredCryptoSymbols, featuredStockSymbols, selectFeaturedAssets } from "@/services/dailyMarket";
+import { formatPercent } from "@/services/format";
+import { HomeMarketBoard } from "@/components/HomeMarketBoard";
+import { marketSample, quotedAssets } from "@/services/homeMarket";
+import { fetchMarketFeed, type MarketFeedResult } from "@/services/marketProviders";
 import { buildMarketWeather, canonicalAssetId, canonicalAssetSymbol, isWatchedAsset, type LiveMarketWeather } from "@/services/marketWeather";
 import { localizeAssetCopy, localizeMarketWeather } from "@/services/localization";
 import { buildMarketShareContent } from "@/services/shareCard";
-import type { AIExplanation, CalmRecord, MarketAsset } from "@/types/market";
+import type { AIExplanation, MarketAsset } from "@/types/market";
 
-const fallbackPreviewAssets = [cryptoData[0], cryptoData[1], cryptoData[2], stockData[2], stockData[3]];
-const fallbackWeather = buildMarketWeather({ cryptoAssets: cryptoData, stockAssets: stockData, cryptoMode: "fallback", stockMode: "fallback" });
-
-function FeaturedRows({ assets, loadingId, onExplain }: { assets: MarketAsset[]; loadingId: string | null; onExplain: (asset: MarketAsset) => void }) {
-  const { language, watchlistIds, toggleWatchlist } = useAppState();
-  const en = language === "en";
-  return <div className="daily-market-rows">{assets.map((asset) => {
-    const copy = localizeAssetCopy(asset, language);
-    const watched = isWatchedAsset(watchlistIds, asset);
-    return <div className="daily-market-row" data-testid={`home-market-${canonicalAssetSymbol(asset)}`} key={canonicalAssetId(asset)}>
-      <Link className="daily-market-row__asset" href={`/asset/${encodeURIComponent(canonicalAssetSymbol(asset))}`}><AssetLogo asset={asset} size={30} /><span><strong>{canonicalAssetSymbol(asset)}</strong><small>{asset.venue ?? copy.name}</small></span></Link>
-      <strong className="daily-market-row__price">{formatPrice(asset.price)}</strong>
-      <em className={asset.change24h >= 0 ? "is-positive" : "is-negative"}>{formatPercent(asset.change24h)}</em>
-      <span className="daily-market-row__signal"><b>{copy.aiTag}</b><small>{copy.aiHint}</small></span>
-      <div className="daily-market-row__actions"><button className="row-action" disabled={loadingId === asset.id} onClick={() => onExplain(asset)} type="button"><Brain size={15} />{en ? "AI brief" : "AI 解读"}</button><Link className="row-action" href={`/regret?text=${encodeURIComponent(buildAssetCalmPrompt(asset, language))}`}><FirstAid size={15} />{en ? "Pause" : "帮我冷静"}</Link><button aria-label={watched ? (en ? `Remove ${asset.symbol} from watchlist` : `移除 ${asset.symbol} 自选`) : (en ? `Add ${asset.symbol} to watchlist` : `将 ${asset.symbol} 加入自选`)} className="row-action row-action--icon" data-active={watched} onClick={() => toggleWatchlist(canonicalAssetId(asset), asset.id)} type="button"><Star size={16} weight={watched ? "fill" : "regular"} /></button></div>
-    </div>;
-  })}</div>;
+function useHomeFeed(kind: "crypto" | "stocks") {
+  const [feed, setFeed] = useState<MarketFeedResult | null>();
+  useEffect(() => {
+    let active = true;
+    const load = () => fetchMarketFeed(kind)
+      .then(value => { if (active) setFeed(value); })
+      .catch(() => { if (active) setFeed(null); });
+    void load();
+    const timer = window.setInterval(load, 60_000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [kind]);
+  return feed;
 }
 
-function RankingRail({ assets, kind }: { assets: MarketAsset[]; kind: "gain" | "loss" | "volume" }) {
-  const { language } = useAppState();
-  const en = language === "en";
-  const title = kind === "gain" ? (en ? "Top 15 gainers" : "涨幅 TOP 15") : kind === "loss" ? (en ? "Top 15 decliners" : "跌幅 TOP 15") : (en ? "Volume surges" : "成交量异动榜");
-  const Icon = kind === "gain" ? TrendUp : kind === "loss" ? TrendDown : Gauge;
-  return <article className="daily-ranking" data-kind={kind} data-testid={`home-ranking-${kind}`}><header><Icon size={18} /><h3>{title}</h3></header><ol aria-label={title} tabIndex={kind === "volume" ? undefined : 0}>{assets.length ? assets.map((asset, index) => <li key={canonicalAssetId(asset)}><b>{index + 1}</b><Link href={`/asset/${encodeURIComponent(canonicalAssetSymbol(asset))}`}>{canonicalAssetSymbol(asset)}</Link><em className={kind === "loss" ? "is-negative" : kind === "gain" ? "is-positive" : ""}>{kind === "volume" ? `${asset.volumeChange >= 0 ? "+" : ""}${asset.volumeChange.toFixed(0)}%` : formatPercent(asset.change24h)}</em></li>) : <li className="daily-ranking__empty"><span>{en ? "Waiting for comparable data" : "等待可比成交量数据"}</span></li>}</ol><Link href="/markets">{en ? "View all" : "查看全部"}<ArrowRight size={13} /></Link></article>;
-}
-
-function HomeMarketSpotlight({ cryptoAssets, stockAssets, allMarketAssets, feedLabel, weather, loadingId, onExplain, aiUsage, records }: { cryptoAssets: MarketAsset[]; stockAssets: MarketAsset[]; allMarketAssets: MarketAsset[]; feedLabel: string; weather: LiveMarketWeather; loadingId: string | null; onExplain: (asset: MarketAsset) => void; aiUsage: { remaining: number; limit: number; signedIn: boolean }; records: CalmRecord[] }) {
-  const { language, watchlistIds } = useAppState();
-  const en = language === "en";
-  const rankings = useMemo(() => buildDailyRankings(allMarketAssets, 15), [allMarketAssets]);
-  const primary = cryptoAssets[0] ?? stockAssets[0];
-  const watched = [...cryptoAssets, ...stockAssets].filter((asset) => isWatchedAsset(watchlistIds, asset)).slice(0, 4);
-  return <section className="daily-command" aria-labelledby="home-live-market-title">
-    <header className="daily-command__focus">
-      <div><h1>{en ? "Check the market once. Let AI make it understandable." : "每天看一眼行情，再用 AI 看懂它"}</h1><p>{en ? "Live crypto and tokenized-stock quotes, short plain-language context and one deliberate pause before action." : "真实行情、人话解读、行动前冷静一下。Stone Daily 不喊单，只把信息和风险讲清楚。"}</p><div className="daily-command__actions"><a className="button button--primary" href="#home-live-market-title"><ChartLineUp size={18} />{en ? "View markets" : "看行情"}</a><button className="button button--secondary" disabled={!primary} onClick={() => primary && onExplain(primary)} type="button"><Sparkle size={18} />{en ? "AI brief" : "AI 解读"}</button><Link className="button button--soft" href={primary ? `/regret?text=${encodeURIComponent(buildAssetCalmPrompt(primary, language))}` : "/regret"}><FirstAid size={18} />{en ? "Help me pause" : "帮我冷静一下"}</Link></div></div>
-      <div className="daily-usage" aria-label={en ? "Daily AI allowance" : "每日 AI 使用额度"}><span data-active={!aiUsage.signedIn}><UserCircle size={21} /><small>{en ? "Guest today" : "游客今日"}</small><strong>3 {en ? "uses" : "次"}</strong><em>{!aiUsage.signedIn ? (en ? `${aiUsage.remaining} left` : `剩余 ${aiUsage.remaining} 次`) : (en ? "Basic" : "基础额度")}</em></span><span data-active={aiUsage.signedIn}><Wallet size={21} /><small>{en ? "Wallet user" : "钱包用户"}</small><strong>10 {en ? "uses" : "次"}</strong><em>{aiUsage.signedIn ? (en ? `${aiUsage.remaining} left` : `剩余 ${aiUsage.remaining} 次`) : (en ? "Sign in to unlock" : "登录后解锁")}</em></span><span><Crown size={21} /><small>Stone Daily Pro</small><strong>{en ? "Reserved" : "已预留"}</strong><em>{en ? "Coming later" : "暂未收费"}</em></span></div>
-    </header>
-    <div className="daily-command__body">
-      <div className="daily-market-groups">
-        <section className="daily-market-group"><header><div><h2 id="home-live-market-title">{en ? "Popular crypto" : "热门币"}</h2><span><i />{en ? "Live updates" : "实时更新"}</span></div><small>{feedLabel}</small></header><FeaturedRows assets={cryptoAssets} loadingId={loadingId} onExplain={onExplain} /></section>
-        <section className="daily-market-group"><header><div><h2>{en ? "Popular tokenized stocks" : "热门币股"}</h2><span><i />{en ? "Product type retained" : "保留产品类型"}</span></div><Link href="/markets">{en ? "All assets" : "全部行情"}<ArrowRight size={14} /></Link></header><FeaturedRows assets={stockAssets} loadingId={loadingId} onExplain={onExplain} /></section>
-      </div>
-      <aside className="daily-market-side"><div className="daily-rankings"><RankingRail assets={rankings.gainers} kind="gain" /><RankingRail assets={rankings.losers} kind="loss" /><RankingRail assets={rankings.volumeSurges.slice(0, 5)} kind="volume" /></div><article className="daily-weather"><div><CloudSun size={31} weight="duotone" /><span><small>{en ? "Live market weather" : "实时市场天气"}</small><strong>{weather.weather}</strong><em>{en ? `Breadth ${weather.breadth}/100` : `市场广度 ${weather.breadth}/100`}</em></span></div><dl><div><dt>{en ? "Sentiment" : "情绪温度"}</dt><dd>{weather.score}/100</dd></div><div><dt>FOMO</dt><dd>{weather.fomoIndex}/100</dd></div><div><dt>{en ? "Median move" : "中位波动"}</dt><dd>{weather.volatility}%</dd></div></dl><p>{weather.headline}</p><Link href="/weather">{en ? "Full weather report" : "完整市场天气"}<ArrowRight size={14} /></Link></article></aside>
-    </div>
-    <footer className="daily-command__personal"><section><header><h3>{en ? `Watchlist (${watchlistIds.length})` : `自选资产（${watchlistIds.length}）`}</h3><Link href="/watchlist">{en ? "Manage" : "管理"}</Link></header>{watched.length ? <div>{watched.map((asset) => <Link href={`/asset/${canonicalAssetSymbol(asset)}`} key={canonicalAssetId(asset)}><AssetLogo asset={asset} size={23} /><strong>{canonicalAssetSymbol(asset)}</strong><em className={asset.change24h >= 0 ? "is-positive" : "is-negative"}>{formatPercent(asset.change24h)}</em></Link>)}</div> : <p>{en ? "Star a few assets you genuinely follow." : "先给真正需要持续关注的资产点亮星标。"}</p>}</section><section><header><h3>{en ? "Recent AI / pause records" : "最近 AI / 冷静记录"}</h3><Link href="/history">{en ? "View all" : "查看全部"}</Link></header>{records.length ? <ol>{records.slice(0, 3).map((record) => <li key={record.id}><span>{record.type === "ai" ? (en ? "AI" : "解读") : record.type === "regret" ? (en ? "Pause" : "冷静") : (en ? "Detox" : "拆弹")}</span><p>{record.summary}</p></li>)}</ol> : <p>{en ? "Your daily market journal starts with the first AI brief." : "第一次 AI 解读后，你的市场冷静日记就会从这里开始。"}</p>}</section><section className="daily-share"><header><h3>{en ? "Share today’s context" : "生成今日分享图"}</h3></header><p>{en ? "Share weather, breadth, leaders, laggards and risk context in one X-ready image." : "把天气、市场广度、领涨领跌与风险线索合成一张适合发 X 的图片。"}</p><ShareCardButton compact content={buildMarketShareContent(weather, language)} /></section></footer>
-  </section>;
+function useBoardData() {
+  const cryptoFeed = useHomeFeed("crypto");
+  const stockFeed = useHomeFeed("stocks");
+  return useMemo(() => {
+    const crypto = quotedAssets(cryptoFeed);
+    const stocks = quotedAssets(stockFeed);
+    const cryptoSample = marketSample(crypto);
+    const stockSample = marketSample(stocks);
+    const sample = [...cryptoSample.representatives, ...stockSample.representatives];
+    const weather = cryptoSample.representatives.length && stockSample.representatives.length && cryptoFeed && stockFeed
+      ? buildMarketWeather({
+        cryptoAssets: cryptoSample.representatives, stockAssets: stockSample.representatives,
+        cryptoProviders: cryptoFeed.providers, stockProviders: stockFeed.providers,
+        cryptoMode: cryptoFeed.mode, stockMode: stockFeed.mode,
+        updatedAt: [cryptoFeed.updatedAt, stockFeed.updatedAt].sort()[0],
+      }) : null;
+    return {
+      cryptoFeed, stockFeed, sample, weather, quotes: [...crypto, ...stocks],
+      crypto: selectFeaturedAssets([...crypto, ...expandedCryptoData], featuredCryptoSymbols),
+      stocks: selectFeaturedAssets([...stocks, ...expandedStockData], featuredStockSymbols),
+      medians: { crypto: cryptoSample.median, stock: stockSample.median },
+    };
+  }, [cryptoFeed, stockFeed]);
 }
 
 function DailyFocusBoard({ assets, loadingId, onExplain }: { assets: MarketAsset[]; loadingId: string | null; onExplain: (asset: MarketAsset) => void }) {
@@ -135,8 +118,8 @@ function LensDashboard({ previewAssets, weather }: { previewAssets: MarketAsset[
         <MarketTemperatureCard detail={en ? `Breadth ${weather.cryptoBreadth}%; symbols deduplicated.` : `上涨广度 ${weather.cryptoBreadth}%，币种代码已去重。`} label={en ? "Crypto" : "币圈温度"} value={weather.cryptoTemperature} />
         <MarketTemperatureCard detail={en ? `${weather.highVolatilityShare}% of representative assets moved more than 5%.` : `${weather.highVolatilityShare}% 的代表资产振幅超过 5%。`} kind="fomo" label={en ? "FOMO index" : "FOMO 指数"} value={weather.fomoIndex} />
       </aside>
-      <div className="ticker-rail">{previewAssets.map((asset) => <span key={asset.id}><small>{asset.symbol}</small><strong>{asset.price.toLocaleString()}</strong><em className={asset.change24h >= 0 ? "is-positive" : "is-negative"}>{asset.change24h >= 0 ? "+" : ""}{asset.change24h}%</em></span>)}</div>
-      <div className="lens-table"><div className="section-heading"><div><span>{en ? "Core assets" : "核心资产"}</span><h2>{en ? "Signal quality matters as much as direction" : "不只看涨跌，也看信号质量"}</h2></div><Link href="/markets">{en ? "Full markets" : "完整行情"} <ArrowRight size={16} /></Link></div>{previewAssets.map((asset) => { const copy = localizeAssetCopy(asset, language); return <div className="lens-row" key={asset.id}><strong>{asset.symbol}</strong><span>{copy.name}</span><em>{asset.change24h >= 0 ? "+" : ""}{asset.change24h}%</em><p>{copy.aiHint}</p><span className="status-tag">{copy.aiTag}</span></div>; })}</div>
+      <div className="ticker-rail">{previewAssets.map((asset) => <span key={asset.id}><small>{asset.symbol}</small><strong>{asset.price.toLocaleString()}</strong><em className={asset.change24h >= 0 ? "is-positive" : "is-negative"}>{formatPercent(asset.change24h)}</em></span>)}</div>
+      <div className="lens-table"><div className="section-heading"><div><span>{en ? "Core assets" : "核心资产"}</span><h2>{en ? "Signal quality matters as much as direction" : "不只看涨跌，也看信号质量"}</h2></div><Link href="/markets">{en ? "Full markets" : "完整行情"} <ArrowRight size={16} /></Link></div>{previewAssets.map((asset) => { const copy = localizeAssetCopy(asset, language); return <div className="lens-row" key={asset.id}><strong>{asset.symbol}</strong><span>{copy.name}</span><em>{formatPercent(asset.change24h)}</em><p>{copy.aiHint}</p><span className="status-tag">{copy.aiTag}</span></div>; })}</div>
     </section>
   );
 }
@@ -159,62 +142,30 @@ function CalmDashboard({ cryptoAssets, stockAssets, weather }: { cryptoAssets: M
   );
 }
 
-function MarketMini({ title, assets }: { title: string; assets: typeof allAssets }) {
+function MarketMini({ title, assets }: { title: string; assets: MarketAsset[] }) {
   const { language } = useAppState();
   const en = language === "en";
-  return <section className="market-mini"><div className="section-heading"><div><span>{en ? "Intraday updates" : "盘中更新"}</span><h2>{title}</h2></div><Link href="/markets">{en ? "More" : "更多"} <ArrowRight size={14} /></Link></div>{assets.map((asset) => { const copy = localizeAssetCopy(asset, language); return <div className="market-mini__row" key={asset.id}><AssetLogo asset={asset} size={28} /><span><strong>{asset.symbol}</strong><small>{copy.name}</small></span><strong>${asset.price.toLocaleString()}</strong><em className={asset.change24h >= 0 ? "is-positive" : "is-negative"}>{asset.change24h >= 0 ? "+" : ""}{asset.change24h}%</em><p>{copy.aiHint}</p></div>; })}</section>;
+  return <section className="market-mini"><div className="section-heading"><div><span>{en ? "Intraday updates" : "盘中更新"}</span><h2>{title}</h2></div><Link href="/markets">{en ? "More" : "更多"} <ArrowRight size={14} /></Link></div>{assets.map((asset) => { const copy = localizeAssetCopy(asset, language); return <div className="market-mini__row" key={asset.id}><AssetLogo asset={asset} size={28} /><span><strong>{asset.symbol}</strong><small>{copy.name}</small></span><strong>${asset.price.toLocaleString()}</strong><em className={asset.change24h >= 0 ? "is-positive" : "is-negative"}>{formatPercent(asset.change24h)}</em><p>{copy.aiHint}</p></div>; })}</section>;
 }
 
 export function HomeDashboard() {
-  const { language, mode, addRecord, records } = useAppState();
+  const { language, mode, addRecord, records, watchlistIds } = useAppState();
   const en = language === "en";
   const aiUsage = useAIUsage();
-  const [previewAssets, setPreviewAssets] = useState<MarketAsset[]>(fallbackPreviewAssets);
-  const [cryptoAssets, setCryptoAssets] = useState<MarketAsset[]>(() => selectFeaturedAssets([...cryptoData, ...expandedCryptoData], featuredCryptoSymbols));
-  const [stockAssets, setStockAssets] = useState<MarketAsset[]>(() => selectFeaturedAssets([...stockData, ...expandedStockData], featuredStockSymbols));
-  const [allMarketAssets, setAllMarketAssets] = useState<MarketAsset[]>([...expandedCryptoData, ...expandedStockData]);
-  const [feedStatus, setFeedStatus] = useState<{ crypto: "live" | "cached" | "fallback" | "loading"; stocks: "live" | "cached" | "fallback" | "loading"; cryptoSources: number; stockSources: number }>({ crypto: "loading", stocks: "loading", cryptoSources: 0, stockSources: 0 });
-  const [weather, setWeather] = useState<LiveMarketWeather>(fallbackWeather);
+  const board = useBoardData();
+  const cryptoAssets = board.crypto.filter(row => row.feedMode === "live");
+  const stockAssets = board.stocks.filter(row => row.feedMode === "live");
+  const previewAssets = [...cryptoAssets.slice(0, 3), ...stockAssets.slice(0, 2)];
+  const watched = board.sample.filter(row => isWatchedAsset(watchlistIds, row)).slice(0, 4);
+  const displayWeather = board.weather && localizeMarketWeather(board.weather, language);
+  const requestId = useRef(0);
   const [selected, setSelected] = useState<MarketAsset | null>(null);
   const [explanation, setExplanation] = useState<AIExplanation | null>(null);
   const [explanationBlocked, setExplanationBlocked] = useState(false);
   const [loadingId, setLoadingId] = useState<string | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    const load = () => Promise.all([fetchMarketFeed("crypto"), fetchMarketFeed("stocks")])
-      .then(([cryptoFeed, stockFeed]) => {
-        if (!active) return;
-        const liveCrypto = cryptoFeed.assets;
-        const availableStocks = stockFeed.assets;
-        const cryptoPool = [...liveCrypto, ...expandedCryptoData];
-        const stockPool = [...availableStocks, ...expandedStockData];
-        const btc = liveCrypto.find((asset) => asset.symbol === "BTC") ?? liveCrypto[0];
-        const eth = liveCrypto.find((asset) => asset.symbol === "ETH") ?? liveCrypto[1];
-        const sol = liveCrypto.find((asset) => asset.symbol === "SOL") ?? liveCrypto[2];
-        const nvda = availableStocks.find((asset) => asset.symbol.toUpperCase().includes("NVDA")) ?? availableStocks[0];
-        const tsla = availableStocks.find((asset) => asset.symbol.toUpperCase().includes("TSLA")) ?? availableStocks[1];
-        setCryptoAssets(selectFeaturedAssets(cryptoPool, featuredCryptoSymbols));
-        setStockAssets(selectFeaturedAssets(stockPool, featuredStockSymbols));
-        setAllMarketAssets(liveCrypto.length || availableStocks.length ? [...liveCrypto, ...availableStocks] : [...expandedCryptoData, ...expandedStockData]);
-        setPreviewAssets([btc, eth, sol, nvda, tsla].filter((asset): asset is MarketAsset => Boolean(asset)));
-        setWeather(buildMarketWeather({ cryptoAssets: liveCrypto, stockAssets: availableStocks, cryptoProviders: cryptoFeed.providers, stockProviders: stockFeed.providers, cryptoMode: cryptoFeed.mode, stockMode: stockFeed.mode, updatedAt: [cryptoFeed.updatedAt, stockFeed.updatedAt].sort().at(-1) }));
-        const cryptoSources = cryptoFeed.providers?.filter((provider) => provider.status === "live").length ?? 0;
-        const stockSources = stockFeed.providers?.filter((provider) => provider.status === "live").length ?? 0;
-        setFeedStatus({ crypto: cryptoFeed.mode, stocks: stockFeed.mode, cryptoSources, stockSources });
-      })
-      .catch(() => {
-        if (active) setFeedStatus({ crypto: "fallback", stocks: "fallback", cryptoSources: 0, stockSources: 0 });
-      });
-    void load();
-    const refreshTimer = window.setInterval(() => void load(), 60_000);
-    return () => {
-      active = false;
-      window.clearInterval(refreshTimer);
-    };
-  }, []);
-
   const explain = async (asset: MarketAsset) => {
+    const request = ++requestId.current;
     setSelected(asset);
     setExplanation(null);
     if (!aiUsage.consume()) {
@@ -224,20 +175,20 @@ export function HomeDashboard() {
     setExplanationBlocked(false);
     setLoadingId(asset.id);
     const result = await generateCachedAssetExplanation(asset, language);
+    if (request !== requestId.current) return;
     setExplanation(result);
     addRecord({ input: `${asset.symbol} · ${asset.venue ?? (en ? "Aggregated feed" : "综合行情")}`, type: "ai", summary: result.plainSummary });
     setLoadingId(null);
   };
 
-  const feedLabel = en
-    ? `${feedStatus.crypto === "live" ? `Crypto · ${feedStatus.cryptoSources} near-live feeds` : feedStatus.crypto === "cached" ? "Crypto · official cache" : feedStatus.crypto === "loading" ? "Crypto · checking feeds" : "Crypto · demo"} · ${feedStatus.stocks === "live" ? `Tokenized stocks · ${feedStatus.stockSources} near-live feeds` : feedStatus.stocks === "cached" ? "Tokenized stocks · official cache" : feedStatus.stocks === "loading" ? "Tokenized stocks · checking feeds" : "Tokenized stocks · demo"}`
-    : `${feedStatus.crypto === "live" ? `币圈 ${feedStatus.cryptoSources} 源准实时` : feedStatus.crypto === "cached" ? "币圈官方缓存" : feedStatus.crypto === "loading" ? "币圈行情检查中" : "币圈演示"} · ${feedStatus.stocks === "live" ? `币股 ${feedStatus.stockSources} 源准实时` : feedStatus.stocks === "cached" ? "币股官方缓存" : feedStatus.stocks === "loading" ? "币股行情检查中" : "币股演示"}`;
-  const displayWeather = localizeMarketWeather(weather, language);
-
   return (
     <>
-      <HomeMarketSpotlight aiUsage={aiUsage} allMarketAssets={allMarketAssets} cryptoAssets={cryptoAssets} feedLabel={feedLabel} loadingId={loadingId} onExplain={explain} records={records} stockAssets={stockAssets} weather={displayWeather} />
-      {mode === "brief" ? <DailyFocusBoard assets={[...cryptoAssets, ...stockAssets]} loadingId={loadingId} onExplain={explain} /> : mode === "lens" ? <LensDashboard previewAssets={previewAssets} weather={displayWeather} /> : <CalmDashboard cryptoAssets={cryptoAssets} stockAssets={stockAssets} weather={displayWeather} />}
+      <section className="daily-command">
+        <HomeMarketBoard {...board} weather={displayWeather} loadingId={loadingId} onExplain={explain} usage={aiUsage} />
+        <footer className="daily-command__personal"><section><header><h3>{en ? `Watchlist (${watchlistIds.length})` : `自选资产（${watchlistIds.length}）`}</h3><Link href="/watchlist">{en ? "Manage" : "管理"}</Link></header>{watched.length ? <div>{watched.map((asset) => <Link href={`/asset/${encodeURIComponent(canonicalAssetSymbol(asset))}`} key={canonicalAssetId(asset)}><AssetLogo asset={asset} size={23} /><strong>{canonicalAssetSymbol(asset)}</strong><em className={asset.change24h >= 0 ? "is-positive" : "is-negative"}>{formatPercent(asset.change24h)}</em></Link>)}</div> : <p>{en ? "Star a few assets you genuinely follow." : "先给真正需要持续关注的资产点亮星标。"}</p>}</section><section><header><h3>{en ? "Recent AI / pause records" : "最近 AI / 冷静记录"}</h3><Link href="/history">{en ? "View all" : "查看全部"}</Link></header>{records.length ? <ol>{records.slice(0, 3).map((record) => <li key={record.id}><span>{record.type === "ai" ? (en ? "AI" : "解读") : record.type === "regret" ? (en ? "Pause" : "冷静") : (en ? "Detox" : "拆弹")}</span><p>{record.summary}</p></li>)}</ol> : <p>{en ? "Your daily market journal starts with the first AI brief." : "第一次 AI 解读后，你的市场冷静日记就会从这里开始。"}</p>}</section><section className="daily-share"><header><h3>{en ? "Share today’s context" : "生成今日分享图"}</h3></header><p>{en ? "Share weather, breadth, leaders, laggards and risk context in one X-ready image." : "把天气、市场广度、领涨领跌与风险线索合成一张适合发 X 的图片。"}</p>{displayWeather ? <ShareCardButton compact content={buildMarketShareContent(displayWeather, language)} /> : <p>{en ? "Waiting for both markets" : "等待两类市场报价齐备"}</p>}</section></footer>
+      </section>
+      {mode === "brief" ? (previewAssets.length > 0 && <DailyFocusBoard assets={[...cryptoAssets, ...stockAssets]} loadingId={loadingId} onExplain={explain} />) :
+        displayWeather && (mode === "lens" ? <LensDashboard previewAssets={previewAssets} weather={displayWeather} /> : <CalmDashboard cryptoAssets={cryptoAssets} stockAssets={stockAssets} weather={displayWeather} />)}
       <section className="daily-entry-grid" aria-label={en ? "Daily content" : "每日内容入口"}>
         <Link className="daily-entry-card daily-entry-card--hot" href="/hotspots"><span><Newspaper size={24} weight="duotone" /></span><div><small>Daily pulse</small><h2>{en ? "Daily Pulse" : "每日热点"}</h2><p>{en ? "Understand the themes moving tokenized stocks, crypto and sentiment in three minutes." : "三分钟看懂今天真正影响币股、币圈和市场情绪的主线。"}</p></div><ArrowRight size={18} /></Link>
         <Link className="daily-entry-card" href="/calendar"><span><CalendarCheck size={24} weight="duotone" /></span><div><small>Macro schedule</small><h2>{en ? "Economic Calendar" : "财经日历"}</h2><p>{en ? "View central-bank decisions, inflation, jobs and growth releases in Beijing time." : "按北京时间查看央行决议、通胀、就业和增长数据等高影响事件。"}</p></div><ArrowRight size={18} /></Link>

@@ -6,6 +6,7 @@ import { useAppState } from "@/components/AppStateProvider";
 import { AssetLogo } from "@/components/AssetLogo";
 import { ShareCardButton } from "@/components/ShareCardButton";
 import type { BinanceWeatherLane, BinanceWeatherSnapshot } from "@/services/binanceWeather";
+import { quotedAssets } from "@/services/homeMarket";
 import { fetchMarketFeed } from "@/services/marketProviders";
 import { buildMarketWeather, canonicalAssetSymbol, type LiveMarketWeather } from "@/services/marketWeather";
 import { localizeMarketWeather } from "@/services/localization";
@@ -84,42 +85,25 @@ export function MarketWeatherCard() {
     let cryptoFeed: Awaited<ReturnType<typeof fetchMarketFeed>> | null = null;
     let stockFeed: Awaited<ReturnType<typeof fetchMarketFeed>> | null = null;
     let settledFeeds = 0;
-    const publishWholeWeather = () => {
-      if (!active || (!cryptoFeed && !stockFeed)) return;
-      setWholeWeather(buildMarketWeather({
-        cryptoAssets: cryptoFeed?.assets ?? [],
-        stockAssets: stockFeed?.assets ?? [],
-        cryptoProviders: cryptoFeed?.providers,
-        stockProviders: stockFeed?.providers,
-        cryptoMode: cryptoFeed?.mode ?? "fallback",
-        stockMode: stockFeed?.mode ?? "fallback",
-        updatedAt: [cryptoFeed?.updatedAt, stockFeed?.updatedAt].filter(Boolean).sort().at(-1),
-      }));
-    };
     const finishFeed = () => {
-      settledFeeds += 1;
-      if (settledFeeds !== 2) return;
-      if (!cryptoFeed && !stockFeed) markFailed("all");
+      if (!active || ++settledFeeds !== 2) return;
+      const cryptoAssets = quotedAssets(cryptoFeed).filter(row => row.feedMode === "live");
+      const stockAssets = quotedAssets(stockFeed).filter(row => row.feedMode === "live");
+      if (!cryptoFeed || !stockFeed || !cryptoAssets.length || !stockAssets.length) {
+        setWholeWeather(null);
+        markFailed("all");
+      } else {
+        setWholeWeather(buildMarketWeather({
+          cryptoAssets, stockAssets, cryptoProviders: cryptoFeed.providers, stockProviders: stockFeed.providers,
+          cryptoMode: cryptoFeed.mode, stockMode: stockFeed.mode,
+          updatedAt: [cryptoFeed.updatedAt, stockFeed.updatedAt].sort()[0],
+        }));
+      }
       finishGroup();
     };
 
-    withTimeout(fetchMarketFeed("crypto"), 18_000)
-      .then((feed) => {
-        if (!active) return;
-        cryptoFeed = feed;
-        publishWholeWeather();
-      })
-      .catch(() => undefined)
-      .finally(finishFeed);
-
-    withTimeout(fetchMarketFeed("stocks"), 18_000)
-      .then((feed) => {
-        if (!active) return;
-        stockFeed = feed;
-        publishWholeWeather();
-      })
-      .catch(() => undefined)
-      .finally(finishFeed);
+    fetchMarketFeed("crypto").then(feed => { cryptoFeed = feed; }).catch(() => undefined).finally(finishFeed);
+    fetchMarketFeed("stocks").then(feed => { stockFeed = feed; }).catch(() => undefined).finally(finishFeed);
 
     withTimeout(fetch("/api/binance-weather", { cache: "no-store" }).then(async (response) => {
       if (!response.ok) throw new Error("Binance weather unavailable");

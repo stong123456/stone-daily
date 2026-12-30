@@ -37,7 +37,7 @@ export async function fetchMarketFeed(kind: "crypto" | "stocks", query = ""): Pr
 
   const params = new URLSearchParams({ kind });
   if (normalizedQuery) params.set("q", normalizedQuery);
-  const request = fetch(`/api/markets?${params.toString()}`, { cache: "no-store" })
+  const request = fetch(`/api/markets?${params.toString()}`, { cache: "no-store", signal: AbortSignal.timeout(45_000) })
     .then((response) => {
       if (!response.ok) throw new Error("行情服务暂时不可用");
       return response.json() as Promise<MarketFeedResult>;

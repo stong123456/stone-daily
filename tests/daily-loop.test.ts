@@ -1,7 +1,8 @@
+import { marketSample, quotedAssets, searchQuotes } from "../services/homeMarket.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { aiDailyLimit, normalizeAIUsage } from "../services/aiUsage.ts";
-import { buildDailyRankings, buildFocusShortlist, compactExplanation, selectFeaturedAssets } from "../services/dailyMarket.ts";
+import { buildDailyRankings, buildFocusShortlist, compactExplanation, selectFeaturedAssets, selectStockSnapshot } from "../services/dailyMarket.ts";
 import { classifyMarketWeather } from "../services/marketWeather.ts";
 import { buildBinanceWeatherSnapshot } from "../services/binanceWeather.ts";
 import type { MarketAsset } from "../types/market.ts";
@@ -25,8 +26,8 @@ test("daily rankings deduplicate venues and separate gain, loss and volume signa
     asset({ id: "eth", symbol: "ETH", market: "crypto", change24h: -4, volume: 150, volumeChange: 42 }),
   ];
   const result = buildDailyRankings(assets, 2);
-  assert.deepEqual(result.gainers.map((item) => item.id), ["btc-b", "eth"]);
-  assert.deepEqual(result.losers.map((item) => item.id), ["eth", "btc-b"]);
+  assert.deepEqual(result.gainers.map((item) => item.id), ["btc-b"]);
+  assert.deepEqual(result.losers.map((item) => item.id), ["eth"]);
   assert.equal(result.volumeSurges[0].id, "eth");
 });
 
@@ -39,18 +40,18 @@ test("volume anomalies stay honest when comparable change data is unavailable", 
 });
 
 test("homepage rankings can expose fifteen gainers and decliners", () => {
-  const assets = Array.from({ length: 20 }, (_, index) => asset({
+  const assets = Array.from({ length: 40 }, (_, index) => asset({
     id: `asset-${index}`,
     symbol: `ASSET${index}`,
     market: "crypto",
-    change24h: index - 10,
+    change24h: index - 20,
     volume: 100 + index,
   }));
   const result = buildDailyRankings(assets, 15);
 
   assert.equal(result.gainers.length, 15);
   assert.equal(result.losers.length, 15);
-  assert.equal(result.gainers[0].id, "asset-19");
+  assert.equal(result.gainers[0].id, "asset-39");
   assert.equal(result.losers[0].id, "asset-0");
 });
 
@@ -150,4 +151,39 @@ test("compact AI copy never cuts a percentage at its decimal point", () => {
     plainSummary: "先验证，再行动。",
   });
   assert.equal(compact.surface, "Binance 的 BTC 在 24 小时内下跌 0.99%。");
+});
+
+test("stock snapshots keep featured instruments and sample across venues before applying the cap", () => {
+  const rows = ["AA", "BB", "NVDA", "TSLA", "ZZ"].map((symbol, i) =>
+    asset({ id: symbol, symbol, underlying: symbol, market: "stock", venue: i === 4 ? "B" : "A", volume: 10 - i }));
+  assert.deepEqual(selectStockSnapshot(rows, 4).map(x => x.id), ["AA", "NVDA", "TSLA", "ZZ"]);
+  assert.deepEqual(selectStockSnapshot(rows, 1, "bb").map(x => x.id), ["BB"]);
+  assert.equal(selectStockSnapshot(rows, 1800).length, 5);
+});
+
+test("a feed without per-row modes beats high-volume demo data and excludes stale prices from live signals", () => {
+  const btc = asset({ id: "btc", symbol: "BTC", market: "crypto", change24h: -2 });
+  const eth = asset({ id: "eth", symbol: "ETH", market: "crypto", change24h: 5 });
+  const stale = asset({ id: "saved", symbol: "SOL", market: "crypto", feedMode: "cached", change24h: 99 });
+  const feed = { assets: [btc, eth, stale, { ...btc, price: 0 }], source: "Test", mode: "live" as const, updatedAt: "2026-08-04T00:00:00Z" };
+  const rows = quotedAssets(feed);
+  assert.equal(rows.length, 3);
+  assert.equal(selectFeaturedAssets([...rows, { ...btc, id: "demo", volume: 10_000 }], ["BTC"])[0].id, "btc");
+  assert.equal(marketSample(rows).median, 1.5);
+  assert.equal(marketSample(quotedAssets({ ...feed, mode: "cached" })).median, null);
+  assert.deepEqual(quotedAssets({ ...feed, mode: "fallback" }), []);
+  assert.deepEqual(quotedAssets(null), []);
+});
+
+test("quote search prefers exact symbols, supports localised names and separates markets", () => {
+  const rows = [
+    asset({ id: "btc2", market: "crypto", symbol: "BTC2" }),
+    asset({ id: "btc", market: "crypto", symbol: "BTC" }),
+    asset({ id: "xbt", market: "crypto", symbol: "XBT", volume: 1000 }),
+    asset({ id: "stock", market: "stock", symbol: "rBTC", underlying: "BTC" }),
+  ];
+  const names = new Map([["crypto:BTC", "比特币"]]);
+  assert.deepEqual(searchQuotes(rows, " btc ", names).map(row => row.id), ["xbt", "stock", "btc2"]);
+  assert.equal(searchQuotes(rows, "btc", names, "stock")[0].id, "stock");
+  assert.deepEqual(searchQuotes(rows, "比特", names).map(row => row.id), ["xbt"]);
 });

@@ -65,7 +65,13 @@ function median(values: number[]) {
 
 export function canonicalAssetSymbol(asset: MarketAsset) {
   const raw = (asset.underlying || asset.symbol).toUpperCase().trim();
-  if (asset.market === "stock") return raw.replace(/^R(?=[A-Z])/, "").replace(/X$/, "");
+  if (asset.market === "stock") {
+    // Exchanges already unwrap their tickers. ROKU and NFLX are real underlyings.
+    if (asset.underlying) return raw;
+    if (/^r[A-Z]/.test(asset.symbol)) return raw.slice(1);
+    return /x$/.test(asset.symbol) || asset.venue === "Bybit" || asset.venue === "Kraken"
+      ? raw.replace(/X$/, "") : raw;
+  }
   if (raw === "XBT") return "BTC";
   if (raw === "XDG") return "DOGE";
   return raw;

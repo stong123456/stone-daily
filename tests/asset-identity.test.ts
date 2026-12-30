@@ -27,3 +27,10 @@ test("keeps legacy venue watchlist ids readable during migration", () => {
   assert.equal(isWatchedAsset(["okx:BTC-USDT"], btc), true);
   assert.equal(isWatchedAsset(["crypto:BTC"], btc), true);
 });
+
+test("stock tickers keep a real initial R and terminal X after unwrapping", () => {
+  for (const underlying of ["ROKU", "NFLX", "RBLX"]) {
+    assert.equal(canonicalAssetSymbol(asset({ id: underlying, market: "stock", symbol: underlying + "X", underlying })), underlying);
+    assert.equal(canonicalAssetSymbol(asset({ id: underlying, market: "stock", symbol: "r" + underlying })), underlying);
+  }
+});
