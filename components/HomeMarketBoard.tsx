@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, ArrowsDownUp, Brain, CaretDown, CaretUp, CloudSun, FirstAid, Gauge, MagnifyingGlass, Sparkle, Star, TrendDown, TrendUp, X } from "@phosphor-icons/react";
+import { ArrowRight, ArrowsDownUp, ChartBar, ClockClockwise, Pulse, CaretDown, CaretUp, CloudSun, HandPalm, Gauge, MagnifyingGlass, Sparkle, Star, TrendDown, TrendUp, X } from "@phosphor-icons/react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useAppState } from "@/components/AppStateProvider";
@@ -32,16 +32,18 @@ type Props = {
 };
 
 function Dial({ value, label }: { value?: number; label: string }) {
-  const angle = ((value ?? 0) / 100 - 1) * Math.PI;
+  const angle = (value ?? 0) * 2.4 - 120;
   return <div className="pulse-dial">
     <span>{label}</span>
-    <svg viewBox="0 0 116 66" aria-hidden="true">
-      {["#69afa4", "#a5ccb2", "#e9d18d", "#eda66d", "#de776e"].map((color, i) =>
-        <path key={color} d="M 8 58 A 50 50 0 0 1 108 58" fill="none" stroke={value == null ? "#dee5eb" : color}
-          pathLength="100" strokeWidth="10" strokeDasharray="19 81" strokeDashoffset={-i * 20} />)}
-      {value != null && <circle cx={58 + 50 * Math.cos(angle)} cy={58 + 50 * Math.sin(angle)} r="6" fill="currentColor" stroke="white" strokeWidth="2" />}
+    <svg viewBox="0 0 120 100" aria-hidden="true">
+      {Array.from({ length: 41 }, (_, i) => {
+        const color = ["#46cebc", "#86d698", "#f7d169", "#f6a267", "#f97e79"][Math.min(4, Math.floor(i / 8))];
+        return <path key={i} d="M60 4V15" transform={`rotate(${i * 6 - 120} 60 60)`}
+          stroke={value == null ? "#546980" : color} strokeWidth="2.8" strokeLinecap="round" />;
+      })}
+      {value != null && <path d="M60 20l-4 7h8Z" transform={`rotate(${angle} 60 60)`} fill="white" />}
     </svg>
-    <strong>{value ?? "—"}<small>/100</small></strong>
+    <strong>{value ?? "—"}<small>/ 100</small></strong>
   </div>;
 }
 
@@ -53,15 +55,15 @@ function WeatherStrip({ weather, sample, loading }: Pick<Props, "weather" | "sam
   const breadth = sample.length ? Math.round(100 * up / sample.length) : null;
   return <section className="pulse-strip">
     <Link href="/weather" className="pulse-report">
-      <span><CloudSun size={19} weight="duotone" />{en ? "Market weather" : "市场天气"}<ArrowRight size={15} /></span>
+      <span><CloudSun size={20} weight="duotone" />{en ? "Market weather" : "市场天气"}<ArrowRight size={15} /></span>
       <h1>{weather?.weather ?? (loading ? (en ? "Checking quotes…" : "正在核对行情") : (en ? "Partial coverage" : "行情覆盖不足"))}</h1>
-      <p>{weather ? (en ? `Median absolute move · ${weather.volatility}%` : `24h 涨跌幅绝对值中位数 ${weather.volatility}%`)
+      <p>{weather ? (en ? `Median absolute move · ${weather.volatility}%` : `24h 中位波动 ${weather.volatility}%`)
         : (en ? "Requires both markets" : "综合评分需币圈与币股行情齐备")}</p>
     </Link>
     <div className="pulse-breadth">
       <span>{en ? "Advancing · 24h" : "24h 上涨占比"} <b>{breadth == null ? "—" : breadth + "%"}</b></span>
       <div><i style={{ flex: up }} /><i style={{ flex: flat }} /><i style={{ flex: down }} /></div>
-      <small><b>{en ? "Up" : "涨"} {up}</b><span>{en ? "Flat" : "平"} {flat}</span><b>{en ? "Down" : "跌"} {down}</b></small>
+      <small><b>{en ? "Up" : "上涨"} {up.toLocaleString("en-US")}</b><span>{en ? "Flat" : "平盘"} {flat}</span><b>{en ? "Down" : "下跌"} {down.toLocaleString("en-US")}</b></small>
     </div>
     <Dial label={en ? "Sentiment" : "情绪温度"} value={weather?.score} />
     <Dial label={en ? "FOMO index" : "FOMO 指数"} value={weather?.fomoIndex} />
@@ -84,12 +86,15 @@ function FeedLabel({ feed, title }: { feed: Feed; title: string }) {
 function Ranking({ rows, kind }: { rows: MarketAsset[]; kind: "gain" | "loss" | "volume" }) {
   const en = useAppState().language === "en";
   const Icon = kind === "gain" ? TrendUp : kind === "loss" ? TrendDown : Gauge;
+  const magnitude = (row: MarketAsset) => Math.abs(kind === "volume" ? row.volumeChange : row.change24h);
+  const peak = Math.max(1, ...rows.map(magnitude));
   const title = kind === "gain" ? (en ? "Gainers" : "涨幅榜") : kind === "loss" ? (en ? "Decliners" : "跌幅榜") : (en ? "Volume changes" : "成交量异动");
   return <section className="pulse-ranking" data-kind={kind} data-testid={`home-ranking-${kind}`}>
     <h3><Icon size={18} weight="bold" />{title}<small>TOP {kind === "volume" ? 5 : 15}</small></h3>
     {rows.length ? <ol tabIndex={0} aria-label={title}>
       {rows.map((row, i) => <li key={canonicalAssetId(row)}>
         <Link href={assetHref(row)} prefetch={false} title={`${row.symbol} · ${row.venue}`}>
+          <i aria-hidden="true" style={{ width: `${magnitude(row) / peak * 100}%` }} />
           <small>{i + 1}</small><b>{canonicalAssetSymbol(row)}</b>
           <strong>{formatPercent(kind === "volume" ? row.volumeChange : row.change24h)}</strong>
         </Link>
@@ -137,8 +142,8 @@ function QuoteRow({ row, median, loadingId, onExplain }: Pick<Props, "loadingId"
       <small>{compare}</small>
     </div>
     <div className="quote-actions">
-      <button type="button" disabled={!quoted || loadingId === row.id} onClick={() => onExplain(row)}><Brain size={17} />{en ? "AI brief" : "AI 解读"}</button>
-      <Link prefetch={false} href={quoted ? `/regret?text=${encodeURIComponent(buildAssetCalmPrompt(row, language))}` : "/regret"}><FirstAid size={17} />{en ? "Pause" : "帮我冷静"}</Link>
+      <button type="button" disabled={!quoted || loadingId === row.id} onClick={() => onExplain(row)}><Sparkle size={16} weight="fill" />{en ? "AI brief" : "AI 解读"}</button>
+      <Link prefetch={false} href={quoted ? `/regret?text=${encodeURIComponent(buildAssetCalmPrompt(row, language))}` : "/regret"}><HandPalm size={16} />{en ? "Pause" : "帮我冷静"}</Link>
     </div>
   </div>;
 }
@@ -151,7 +156,9 @@ export function HomeMarketBoard({ crypto, stocks, quotes, sample, medians, weath
   const [query, setQuery] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const term = query.trim();
-  const ranks = useMemo(() => buildDailyRankings(sample, 15), [sample]);
+  const [scope, setScope] = useState<"all" | MarketAsset["market"]>("all");
+  const ranked = useMemo(() => scope === "all" ? sample : sample.filter(row => row.market === scope), [sample, scope]);
+  const ranks = useMemo(() => buildDailyRankings(ranked, 15), [ranked]);
   const saved = useMemo(() => searchQuotes(quotes.filter(row => isWatchedAsset(watchlistIds, row)), "", names), [watchlistIds, quotes]);
   const results = useMemo(() => {
     const rows = term
@@ -182,7 +189,7 @@ export function HomeMarketBoard({ crypto, stocks, quotes, sample, medians, weath
     <div className="pulse-status">
       <FeedLabel title={en ? "Crypto" : "币圈"} feed={cryptoFeed} />
       <FeedLabel title={en ? "Tokens" : "币股"} feed={stockFeed} />
-      <small>{en ? "Beijing time · 1 min refresh" : "北京时间 · 每分钟刷新"}</small>
+      <small><ClockClockwise size={15} />{en ? "Beijing time · 1 min refresh" : "北京时间 · 每分钟刷新"}</small>
       <Link href="/trust">{en ? "Data sources" : "数据来源"}<ArrowRight size={13} /></Link>
     </div>
     <div className="pulse-layout">
@@ -205,8 +212,8 @@ export function HomeMarketBoard({ crypto, stocks, quotes, sample, medians, weath
         <div className="quote-cols">
           <span>{term ? (en ? "Results" : "匹配资产") : (en ? "Asset / venue" : "资产 / 来源")}</span>
           <span>{en ? "Price" : "最新价"}</span>
-          <button type="button" onClick={() => setSort(sort === 0 ? -1 : sort === -1 ? 1 : 0)}>{en ? "24h" : "24h 涨跌"}<SortIcon size={13} /></button>
-          <span>{en ? "vs. market median" : "对比同类涨跌中位数"}</span>
+          <button type="button" data-sorted={sort !== 0} aria-label={en ? `24h change · ${sort === -1 ? "descending" : sort ? "ascending" : "default"}` : `24h 涨跌 · ${sort === -1 ? "降序" : sort ? "升序" : "默认顺序"}`} onClick={() => setSort(sort === 0 ? -1 : sort === -1 ? 1 : 0)}>{en ? "24h" : "24h 涨跌"}<SortIcon size={13} /></button>
+          <span><ChartBar size={15} />{en ? "vs. market median" : "相对同类中位数"}</span>
           <span><Sparkle weight="fill" size={14} />{en ? "Briefs left" : "今日解读剩余"} {usage.remaining}/{usage.limit}</span>
         </div>
         {results.slice(0, 12).map(row => <QuoteRow key={canonicalAssetId(row)} row={row} median={medians[row.market]} loadingId={loadingId} onExplain={onExplain} />)}
@@ -222,9 +229,18 @@ export function HomeMarketBoard({ crypto, stocks, quotes, sample, medians, weath
         </footer>
       </section>
       <aside className="pulse-leaders">
-        <header><h2>{en ? "Market movers" : "市场异动"}</h2><span>24h · {en ? `${sample.length} assets` : `去重后 ${sample.length} 个资产`}</span></header>
-        <div><Ranking rows={ranks.gainers} kind="gain" /><Ranking rows={ranks.losers} kind="loss" /></div>
+        <header>
+          <h2><Pulse size={22} weight="bold" />{en ? "Movers" : "市场异动"}</h2>
+          <nav aria-label={en ? "Filter movers" : "异动榜市场范围"}>
+            {(["all", "crypto", "stock"] as const).map((value, i) =>
+              <button key={value} type="button" aria-pressed={scope === value} onClick={() => setScope(value)}>
+                {(en ? ["All", "Crypto", "Tokens"] : ["全部", "币圈", "币股"])[i]}
+              </button>)}
+          </nav>
+        </header>
+        <div key={scope}><Ranking rows={ranks.gainers} kind="gain" /><Ranking rows={ranks.losers} kind="loss" /></div>
         <Ranking rows={ranks.volumeSurges.slice(0, 5)} kind="volume" />
+        <footer>{en ? `24h · ${ranked.length.toLocaleString("en-US")} unique assets` : `24h · 去重后 ${ranked.length.toLocaleString("en-US")} 个资产`}<Link href={scope === "stock" ? "/markets?kind=stocks" : "/markets"}>{en ? "Markets" : "查看行情"}<ArrowRight size={14}/></Link></footer>
       </aside>
     </div>
   </>;
