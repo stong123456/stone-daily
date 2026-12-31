@@ -2,7 +2,8 @@
 
 import { useEffect, useRef } from "react";
 import { useAppState } from "@/components/AppStateProvider";
-import { canonicalAssetId, canonicalAssetSymbol } from "@/services/marketWeather";
+import { quotedAssets } from "@/services/homeMarket";
+import { alertQuote } from "@/services/discovery";
 import { fetchMarketFeed } from "@/services/marketProviders";
 import { isRigorousDigestHeadlineSource, isShareableMarketStory } from "@/services/editorialSharing";
 import type { EditorialFeedSnapshot, MarketAlert, MarketAsset, MarketIntelligence } from "@/types/market";
@@ -36,15 +37,15 @@ export function GlobalAlertMonitor() {
       try {
         const needsMarkets = enabled.some((alert) => !["news", "funding"].includes(alert.kind));
         const needsNews = enabled.some((alert) => alert.kind === "news");
-        const fundingSymbols = [...new Set(enabled.filter((alert) => alert.kind === "funding").map((alert) => alert.symbol))];
+        const fundingSymbols = [...new Set(enabled.filter((alert) => alert.kind === "funding" && alert.market === "crypto").map((alert) => alert.symbol))];
         const [marketResults, newsResult, ...fundingResults] = await Promise.allSettled([
-          needsMarkets ? Promise.all([fetchMarketFeed("crypto"), fetchMarketFeed("stocks")]) : Promise.resolve(null),
+          needsMarkets ? Promise.all([fetchMarketFeed("crypto").catch(() => null), fetchMarketFeed("stocks").catch(() => null)]) : Promise.resolve(null),
           needsNews ? fetch("/api/editorial", { cache: "no-store" }).then((response) => response.ok ? response.json() as Promise<EditorialFeedSnapshot> : null) : Promise.resolve(null),
           ...fundingSymbols.map((symbol) => fetch(`/api/market-intelligence?symbol=${encodeURIComponent(symbol)}`, { cache: "no-store" }).then((response) => response.ok ? response.json() as Promise<MarketIntelligence> : null)),
         ]);
         if (!active) return;
         const feeds = marketResults.status === "fulfilled" ? marketResults.value : null;
-        const assets = feeds ? [...feeds[0].assets, ...feeds[1].assets] : [];
+        const assets = feeds ? feeds.flatMap(quotedAssets) : [];
         const news = newsResult.status === "fulfilled" ? newsResult.value : null;
         const fundingBySymbol = new Map<string, MarketIntelligence>();
         fundingResults.forEach((result, index) => { if (result.status === "fulfilled" && result.value) fundingBySymbol.set(fundingSymbols[index], result.value); });
@@ -52,13 +53,13 @@ export function GlobalAlertMonitor() {
         for (const alert of enabled) {
           let message = "";
           if (["price-above", "price-below", "move-up", "move-down"].includes(alert.kind)) {
-            const candidates = assets.filter((asset) => asset.id === alert.assetId || canonicalAssetId(asset) === alert.assetId || canonicalAssetSymbol(asset) === alert.symbol).sort((left, right) => right.volume - left.volume);
-            if (candidates[0]) message = marketMessage(alert, candidates[0]);
+            const quote = alertQuote(assets, alert);
+            if (quote) message = marketMessage(alert, quote);
           } else if (alert.kind === "news") {
             const since = Date.parse(alert.lastTriggeredAt ?? alert.createdAt);
             const item = news?.items.find((entry) => Date.parse(entry.publishedAt) > since && isShareableMarketStory(entry) && isRigorousDigestHeadlineSource(entry.title) && (entry.relatedAssets.includes(alert.symbol) || new RegExp(`\\b${alert.symbol}\\b`, "i").test(entry.title)));
             if (item) message = `${alert.symbol} 出现相关重要消息：${item.title}`;
-          } else if (alert.kind === "funding") {
+          } else if (alert.kind === "funding" && alert.market === "crypto") {
             const data = fundingBySymbol.get(alert.symbol);
             const maxRate = Math.max(0, ...(data?.derivatives.map((metric) => Math.abs(metric.fundingRate * 100)) ?? []));
             if (maxRate >= (alert.threshold ?? 0)) message = `${alert.symbol} 资金费率绝对值达到 ${maxRate.toFixed(4)}%，超过提醒阈值`;

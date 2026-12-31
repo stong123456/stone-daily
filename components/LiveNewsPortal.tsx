@@ -1,6 +1,6 @@
 "use client";
 
-import {
+import { ArrowUpRight,
   ArrowClockwise,
   ArrowLeft,
   ArrowRight,
@@ -8,8 +8,12 @@ import {
   Broadcast,
   CheckCircle,
   Funnel,
+  Star,
+  Lightning,
 } from "@phosphor-icons/react";
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { wireMatch } from "@/services/discovery";
 import { useAppState } from "@/components/AppStateProvider";
 import type { EditorialFeedCategory, EditorialFeedSnapshot } from "@/types/market";
 
@@ -43,7 +47,16 @@ function formatChinaDateTime(value: string, language: "zh" | "en") {
 }
 
 export function LiveNewsPortal() {
-  const { language } = useAppState();
+  const { language, watchlistIds } = useAppState();
+  const [query, setQuery] = useState("");
+  const [important, setImportant] = useState(false);
+  const [savedOnly, setSavedOnly] = useState(false);
+  const saved = useMemo(() => new Set(watchlistIds.map(id => id.replace(/^(crypto|stock):/, "").toUpperCase())), [watchlistIds]);
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    setSavedOnly(params.get("scope") === "saved");
+    setQuery(params.get("q")?.slice(0, 60) ?? "");
+  }, []);
   const en = language === "en";
   const [snapshot, setSnapshot] = useState<EditorialFeedSnapshot | null>(null);
   const [category, setCategory] = useState<(typeof categories)[number]>("全部");
@@ -79,9 +92,9 @@ export function LiveNewsPortal() {
     () => (snapshot?.items ?? []).filter((item) => {
       if (category !== "全部" && item.category !== category) return false;
       if (source !== "全部来源" && item.source !== source) return false;
-      return true;
+      return wireMatch(item, query, important, savedOnly ? saved : null);
     }),
-    [category, snapshot, source],
+    [category, snapshot, source, query, important, savedOnly, saved],
   );
   const pageCount = Math.max(1, Math.ceil(filteredItems.length / PAGE_SIZE));
   const safePage = Math.min(page, pageCount);
@@ -108,6 +121,15 @@ export function LiveNewsPortal() {
       </section>
 
       <section className="live-news-workspace">
+        <div className="wire-search">
+          <input type="search" maxLength={60} value={query} placeholder={en ? "Search news, sources, symbols…" : "搜索标题、来源或代码…"}
+            aria-label={en ? "Search news" : "搜索快讯"} onChange={event => { setQuery(event.target.value); setPage(1); }}/>
+          <button type="button" aria-pressed={important} onClick={() => { setImportant(!important); setPage(1); }}><Lightning weight="fill"/>{en ? "Important & breaking" : "重要与突发"}</button>
+          <button type="button" aria-pressed={savedOnly} onClick={() => { setSavedOnly(!savedOnly); setPage(1); }}><Star weight="fill"/>{en ? "Saved assets" : "只看自选"}</button>
+          <button type="button" onClick={() => { setImportant(false); setSavedOnly(false); setQuery(""); setSource("全部来源"); changeCategory("全部"); }}>{en ? "Reset" : "重置"}</button>
+        </div>
+        {savedOnly && <Link className="wire-notice" href="/watchlist">{en ? "Matches asset tags on each story · Manage watchlist →" : "根据快讯关联的资产代码匹配 · 管理自选 →"}</Link>}
+        {loadFailed && snapshot && <p className="wire-notice" role="status">{en ? "Refresh failed. Showing previous stories." : "刷新失败，当前为上次获取的快讯。"}</p>}
         <div className="live-news-toolbar">
           <div className="category-filter" aria-label={en ? "Wire categories" : "快讯分类"}>
             {categories.map((item) => <button aria-pressed={category === item} key={item} onClick={() => changeCategory(item)} type="button">{en ? categoryLabels[item] : item}</button>)}
@@ -129,14 +151,14 @@ export function LiveNewsPortal() {
                   </div>
                   <a href={item.url} rel="noreferrer" target="_blank">{item.title}<ArrowSquareOut size={14} /></a>
                   {item.summary ? <p>{item.summary}</p> : null}
-                  {item.relatedAssets.length > 0 ? <div className="live-news-assets">{item.relatedAssets.map((asset) => <span key={asset}>{asset}</span>)}</div> : null}
+                  {item.relatedAssets.length > 0 ? <div className="live-news-assets">{item.relatedAssets.map((asset) => <Link key={asset} href={`/markets?${item.category === "币股" ? "kind=stocks&" : ""}q=${encodeURIComponent(asset)}`} prefetch={false}>{asset} <ArrowUpRight size={14} aria-hidden/></Link>)}</div> : null}
                 </div>
               </article>
             ))}
           </div>
         ) : (
           <div className="live-news-empty">
-            <ArrowClockwise className={loadFailed ? "" : "spin"} size={22} />
+            <ArrowClockwise className={loadFailed || snapshot ? "" : "spin"} size={22} />
             <strong>{loadFailed ? (en ? "Live sources are temporarily unavailable" : "实时信息源暂时不可用") : snapshot ? (en ? "No stories match the current filters" : "当前筛选没有快讯") : (en ? "Collecting the latest stories" : "正在汇总最新快讯")}</strong>
             <span>{loadFailed ? (en ? "The page retries automatically; you can also refresh shortly." : "页面会自动重试，稍后也可以点击刷新。") : (en ? "Change the category or source filter." : "可以切换分类或信息来源。")}</span>
           </div>

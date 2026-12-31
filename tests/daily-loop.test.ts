@@ -1,3 +1,4 @@
+import { alertQuote, venueDifferences, changeBucket, distribution, instrumentLink, watchQuotes, wireMatch } from "../services/discovery.ts";
 import { marketSample, quotedAssets, searchQuotes } from "../services/homeMarket.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -186,4 +187,49 @@ test("quote search prefers exact symbols, supports localised names and separates
   assert.deepEqual(searchQuotes(rows, " btc ", names).map(row => row.id), ["xbt", "stock", "btc2"]);
   assert.equal(searchQuotes(rows, "btc", names, "stock")[0].id, "stock");
   assert.deepEqual(searchQuotes(rows, "比特", names).map(row => row.id), ["xbt"]);
+});
+
+test("distribution bins have no overlaps and ignore cached and demonstration rows", () => {
+  const rows = [-5, -2, -0.001, 0, 0.001, 2, 5].map((change24h, index) =>
+    asset({ id: String(index), symbol: "BTC", market: "crypto", change24h, feedMode: "live" }));
+  assert.deepEqual(rows.map(row => changeBucket(row.change24h)), [0,1,2,3,4,5,6]);
+  assert.deepEqual(distribution([...rows, { ...rows[0], feedMode: "cached" }, { ...rows[1], feedMode: "fallback" }]), [1,1,1,1,1,1,1]);
+});
+
+test("alerts are market-specific, exclude non-live quotes and respect legacy instrument IDs", () => {
+  const stock = asset({ id: "stock-abc", symbol: "ABC", market: "stock", feedMode: "live" });
+  const crypto = asset({ ...stock, id: "crypto-abc", market: "crypto", volume: 400 });
+  const alert = { market: "stock", assetId: "stock:ABC" } as const;
+  assert.equal(alertQuote([crypto, stock], alert), stock);
+  assert.equal(alertQuote([crypto, { ...stock, feedMode: "cached" }], alert), undefined);
+  assert.equal(alertQuote([{ ...stock, feedMode: "fallback" }], alert), undefined);
+  assert.equal(alertQuote([stock], { ...alert, assetId: stock.id }), stock);
+});
+
+test("watchlist prefers live quotes, then higher volume, and links the exact instrument", () => {
+  const btc = asset({ id: "x&y", symbol: "XBT", market: "crypto", feedMode: "live" });
+  const rows = [btc, { ...btc, id: "B", volume: 40 }, { ...btc, id: "C", volume: 900, feedMode: "cached" as const }];
+  assert.deepEqual(watchQuotes(rows, ["crypto:BTC"]), [btc]);
+  assert.equal(instrumentLink(btc), "/asset/BTC?instrument=x%26y");
+});
+
+test("wire filters combine source text, urgency and exact asset tags", () => {
+  const item = { id: "1", source: "News", sourceType: "媒体", category: "币圈", title: "BTC", summary: "ETF", url: "", publishedAt: "", relatedAssets: ["BTC"], urgency: "重要" } as const;
+  const story = { ...item, relatedAssets: ["BTC"] };
+  assert.ok(wireMatch(story, "etf", true, new Set(["BTC"])));
+  assert.equal(wireMatch(story, "", true, new Set(["BT"])), false);
+  assert.equal(wireMatch({ ...story, urgency: "常规" }, "btc", true, null), false);
+  assert.equal(wireMatch(story, "", false, new Set()), false);
+});
+
+test("venue comparisons require distinct venues, matching products and currencies, and live prices", () => {
+  const row = asset({ id:"a", symbol:"ABC", market:"stock", price:99, venue:"A", feedMode:"live", productType:"tokenized-spot", quoteCurrency:"USDT" });
+  const diffs = venueDifferences([row, { ...row, id:"b", venue:"B", price:101 },
+    { ...row, id:"c", venue:"C", productType:"tokenized-perpetual", price:180 },
+    { ...row, id:"d", venue:"D", quoteCurrency:"EUR", price:200 },
+    { ...row, id:"e", venue:"E", feedMode:"cached", price:170 },
+    { ...row, id:"f", volume:1, price:125 }]);
+  assert.equal(diffs.size, 2);
+  assert.equal(diffs.get("a")?.toFixed(2), "-1.00");
+  assert.equal(diffs.get("b")?.toFixed(2), "1.00");
 });

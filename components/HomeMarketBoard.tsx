@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, ArrowsDownUp, ChartBar, ClockClockwise, Pulse, CaretDown, CaretUp, CloudSun, HandPalm, Gauge, MagnifyingGlass, Sparkle, Star, TrendDown, TrendUp, X } from "@phosphor-icons/react";
+import { ArrowRight, ArrowsDownUp, ChartBar, SquaresFour, ClockClockwise, Pulse, CaretDown, CaretUp, CloudSun, HandPalm, Gauge, MagnifyingGlass, Sparkle, Star, TrendDown, TrendUp, X } from "@phosphor-icons/react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useAppState } from "@/components/AppStateProvider";
@@ -9,6 +9,8 @@ import { expandedCryptoData, expandedStockData } from "@/data/expandedMarket";
 import { buildAssetCalmPrompt } from "@/services/aiAnalysis";
 import { buildDailyRankings } from "@/services/dailyMarket";
 import { formatPercent } from "@/services/format";
+import { instrumentLink as assetHref, quotePrice } from "@/services/discovery";
+import { MarketMap } from "@/components/MarketMap";
 import { searchQuotes } from "@/services/homeMarket";
 import type { MarketFeedResult } from "@/services/marketProviders";
 import { canonicalAssetId, canonicalAssetSymbol, isWatchedAsset, type LiveMarketWeather } from "@/services/marketWeather";
@@ -103,16 +105,6 @@ function Ranking({ rows, kind }: { rows: MarketAsset[]; kind: "gain" | "loss" | 
   </section>;
 }
 
-function assetHref(row: MarketAsset) {
-  return `/asset/${encodeURIComponent(canonicalAssetSymbol(row))}?instrument=${encodeURIComponent(row.id)}`;
-}
-
-function price(row: MarketAsset) {
-  const digits = row.price >= 1 ? 2 : Math.min(14, Math.max(4, 3 - Math.floor(Math.log10(row.price))));
-  const value = row.price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: digits });
-  return row.quoteCurrency && !["USD", "USDC", "USDT"].includes(row.quoteCurrency) ? `${value} ${row.quoteCurrency}` : "$" + value;
-}
-
 function QuoteRow({ row, median, loadingId, onExplain }: Pick<Props, "loadingId" | "onExplain"> & { row: MarketAsset; median: number | null }) {
   const { language, toggleWatchlist, watchlistIds } = useAppState();
   const en = language === "en";
@@ -135,7 +127,7 @@ function QuoteRow({ row, median, loadingId, onExplain }: Pick<Props, "loadingId"
         <span><b>{symbol}</b><small title={quoted ? `${row.venue ?? "—"} · ${type}` : undefined}>{quoted ? `${row.venue ?? "—"} · ${type}` : (en ? "Catalogue" : "仅目录")}</small></span>
       </Link>
     </div>
-    <div className="quote-price" title={row.asOf}>{quoted ? price(row) : "—"}<small>{cached ? (en ? "Cached" : "缓存") : quoted ? row.quoteCurrency : (en ? "No quote" : "暂无报价")}</small></div>
+    <div className="quote-price" title={row.asOf}>{quoted ? quotePrice(row) : "—"}<small>{cached ? (en ? "Cached" : "缓存") : quoted ? row.quoteCurrency : (en ? "No quote" : "暂无报价")}</small></div>
     <strong data-side={!quoted || row.change24h === 0 ? "flat" : row.change24h > 0 ? "up" : "down"}>{quoted ? formatPercent(row.change24h) : "—"}</strong>
     <div className="quote-compare" title={en ? "Difference from the 24h median within this market. Scale ±2.5 pp." : "与同类资产 24 小时涨跌幅中位数之差，图示范围 ±2.5 个百分点"}>
       <div aria-hidden="true">{spread != null && <i data-up={spread > 0} style={{width: Math.min(50, Math.abs(spread) * 20) + "%"}} />}</div>
@@ -190,6 +182,7 @@ export function HomeMarketBoard({ crypto, stocks, quotes, sample, medians, weath
       <FeedLabel title={en ? "Crypto" : "币圈"} feed={cryptoFeed} />
       <FeedLabel title={en ? "Tokens" : "币股"} feed={stockFeed} />
       <small><ClockClockwise size={15} />{en ? "Beijing time · 1 min refresh" : "北京时间 · 每分钟刷新"}</small>
+      <a className="map-jump" href="#map"><SquaresFour size={16} weight="fill"/>{en ? "Heatmap" : "热力图"}</a>
       <Link href="/trust">{en ? "Data sources" : "数据来源"}<ArrowRight size={13} /></Link>
     </div>
     <div className="pulse-layout">
@@ -243,5 +236,6 @@ export function HomeMarketBoard({ crypto, stocks, quotes, sample, medians, weath
         <footer>{en ? `24h · ${ranked.length.toLocaleString("en-US")} unique assets` : `24h · 去重后 ${ranked.length.toLocaleString("en-US")} 个资产`}<Link href={scope === "stock" ? "/markets?kind=stocks" : "/markets"}>{en ? "Markets" : "查看行情"}<ArrowRight size={14}/></Link></footer>
       </aside>
     </div>
+    <MarketMap crypto={crypto} stocks={stocks} sample={sample} />
   </>;
 }

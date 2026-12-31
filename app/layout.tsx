@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "@/app/globals.css";
 import "@/app/navigation.css";
 import "@/app/home-market.css";
+import "@/app/discovery.css";
 import { AppShell } from "@/components/AppShell";
 import { AppStateProvider } from "@/components/AppStateProvider";
 import { ServiceWorkerRegistration } from "@/components/ServiceWorkerRegistration";
